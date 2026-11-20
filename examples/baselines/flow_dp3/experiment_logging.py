@@ -76,6 +76,7 @@ class ExperimentLogger:
                 self.run.define_metric("global_step")
                 self.run.define_metric("train/*", step_metric="global_step")
                 self.run.define_metric("val/*", step_metric="global_step")
+                self.run.define_metric("rollout/*", step_metric="global_step")
                 self.run.define_metric("episode")
                 self.run.define_metric("eval/*", step_metric="episode")
                 self.metadata = {"id": self.run.id, "project": self.run.project, "entity": self.run.entity,
@@ -97,6 +98,9 @@ class ExperimentLogger:
         keys = {"train_loss": "train/loss", "val_loss": "val/loss", "grad_norm": "train/grad_norm",
                 "lr": "train/lr", "ema_decay": "train/ema_decay"}
         data = {keys[key]: value for key, value in record.items() if key in keys}
+        # Keeping rollout in the training record also supports existing JSONL imports.
+        data.update({f"rollout/{key}": value for key, value in record.get("rollout", {}).items()
+                     if isinstance(value, (int, float))})
         data["global_step"] = record["step"]
         with preserve_rng():
             self.run.log(data)

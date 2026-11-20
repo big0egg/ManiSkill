@@ -35,6 +35,14 @@ C在点云编码器内部将XYZ提升为`[p/L,‖p/L‖]`，范数指向固定�
 
 v2 checkpoint记录完整策略配置、独立XYZ输入版本、表示与编码器、坐标/单位/TCP约定、尺度、采样设置、半径及自研内部模式。训练恢复与推理都重新校验契约并严格加载权重。旧格式或缺失语义字段不再兼容；这是本轮“放弃旧数据和产物”的明确选择。
 
+## 训练中评测协议（2026-11-20）
+
+A/B/C/D共用每10000次更新评测20局的设置，使用EMA及固定验证场景、策略seed=42，每局重置策略随机流。introduce.md正式命令显式选择2000—2019，避开该文档示范生成的0—1999范围；代码默认起始seed仍为1000，其他数据需自行核对。窗口、动作执行长度及任务原生成功判定不改变，成功后仍执行到任务上限。评测使用已有EMA，不额外加载GPU模型；完成后继续训练。
+
+checkpoint仅保存`last.pt`和`best_success.pt`，后者按`success_end_rate`严格提高时覆盖，首次零分也建立候选。同分保留较早模型；val loss不再触发保存。训练中的20局用于模型选择，最终测试另用独立场景。
+
+W&B同一训练run记录`rollout/success_end_rate`、`rollout/success_once_rate`及评测耗时，横轴为训练`global_step`。协议和已完成评测状态随checkpoint恢复；报告和少量视频独立保存，不增加checkpoint种类。新逻辑的测试位于`tests/test_training_rollout.py`和日志测试中。
+
 ## 验收
 
 单元测试位于`tests/test_pointcloud_ablation.py`和`tests/test_ee_control.py`，覆盖四组实际参数更新、有限梯度和动作、缓存/TCP独立性、D原路径等价、轴与时间维度、平移性质、邻域及输入填充、配置冲突、权重恢复和契约错配。

@@ -134,7 +134,7 @@ requirements 文件适用于本地 env-rocm，使用本节独立安装的 ROCm P
 
 ### 3.4 可选：安装 W&B
 
-本地 JSON 日志和 checkpoint 不依赖 W&B，introduce.md 主流程默认 `--wandb-mode disabled`。需要网页曲线时，在已激活的 env-rocm 中定义第3.3节安装函数，再执行：
+本地 JSON 日志和 checkpoint 不依赖 W&B，introduce.md 正式训练示例使用 `--wandb-mode online`；纯本地检查可设 `disabled`。需要网页曲线时，在已激活的 env-rocm 中定义第3.3节安装函数，再执行：
 
 ```bash
 pip_install_public -r examples/baselines/flow_dp3/requirements-logging.txt
@@ -143,7 +143,7 @@ wandb login
 python -m pip freeze > .runtime/packages-rocm-with-wandb.txt
 ```
 
-现有可选依赖固定 `wandb==0.22.3`、`protobuf==3.20.3`、`click==8.1.7`；本机尚未安装并验证这一可选组合，安装后以实际 `pip check`和登录结果为准。W&B 0.22.3 支持超过40字符的 API key。[官方发布说明](https://github.com/wandb/wandb/releases/tag/v0.22.3)
+现有可选依赖固定 `wandb==0.22.3`、`protobuf==3.20.3`、`click==8.1.7`；本机已安装并通过真实 W&B SDK 离线日志验收；在线登录和云端同步需在自己的终端完成。当前 `pip check` 另报已有 `huggingface-hub==2.4.0` 要求 `click>=8.4.2,<9`，与当前 `click==8.1.7` 冲突；本轮未改依赖版本，短训练及离线记录已验证，不能据此认定所有环境依赖均通过检查。W&B 0.22.3 支持超过40字符的 API key。[官方发布说明](https://github.com/wandb/wandb/releases/tag/v0.22.3)
 
 ### 3.5 可选：Open3D 交互可视化
 
@@ -299,7 +299,7 @@ python -B -m unittest discover -s examples/baselines/flow_dp3/tests -v
 
 本机完整模型、512点、FP32、batch size 2 的真实训练峰值约5.86GiB；这是短流程实测，不保证增加点数、批大小或修改网络后仍有相同占用。默认命令显式传 `--batch-size 2`，YAML 的原始 batch_size=32 保留，恢复时以原 run.json 的实际值为准。
 
-完整 checkpoint 约3.9GiB，last.pt、best.pt 和写入中的临时文件均需空间。正式配置的定期保存间隔已从100调整为1000步；验证 loss 改善和最后一步仍会额外保存，并非每1000步才可能写盘。烟雾配置仍保留10步间隔；已有实验继续使用其保存的配置。
+完整 checkpoint 约3.9GiB，训练只保留 `last.pt`、首次闭环评测后创建的 `best_success.pt`，另需原子写入时的临时空间。正式配置按原1000步间隔覆盖last，正常结束及评测边界也会保存；验证loss改善不再触发写盘。默认每10000步评测20局，按最终成功率选择最佳模型，操作及W&B成功率曲线见introduce.md。烟雾配置仍保留10步保存间隔；已有实验沿用其保存配置。
 
 环境、数据和实验输出均位于被 Git 忽略的 `.runtime/`。备份范围与重建步骤见 introduce.md 第7节。
 

@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import argparse
-from collections import deque
 from dataclasses import replace
 import json
 from pathlib import Path
@@ -11,8 +10,8 @@ import time
 import torch
 
 from experiment_logging import ExperimentLogger, add_wandb_args, require_wandb, preserve_rng
-from obs_adapter import config_from_contract, adapt_observation, make_env, validate_env, action_bounds, clip_action
-from task_metrics import task_metrics
+from obs_adapter import config_from_contract
+from rollout_evaluator import rollout_policy
 from task_registry import TASKS, get_task
 from control_modes import CONTROL_CHOICES, check_control_mode
 from runtime_utils import load_policy, select_device, sha256
@@ -59,16 +58,7 @@ def evaluate(args):
         print(f'固定操作物体={contract["env_kwargs"]["model_ids"]}', flush=True)
     if policy.config.length_scale != config.length_scale:
         raise ValueError("checkpoint 中数据与策略长度尺度不一致")
-    env = make_env(max_episode_steps=args.max_steps, render_mode="rgb_array" if args.save_video else None,
-                   contract=contract)
-    validate_env(env, contract)
-    video_fps = args.video_fps or env.unwrapped.control_freq
-    if args.save_video:
-        from mani_skill.utils.wrappers.record import RecordEpisode
-        env = RecordEpisode(env, output_dir=str(video_dir), save_trajectory=False, save_video=True,
-                            save_on_reset=False, info_on_video=False, video_fps=video_fps)
     results = []
-    traces = []
     started = time.monotonic()
     logger = None
     completed = False
@@ -80,100 +70,22 @@ def evaluate(args):
                                    "max_steps": args.max_steps, "start_seed": args.start_seed,
                                    "policy_seed": args.policy_seed, "save_video": args.save_video},
                                   "eval", group=(checkpoint.get("wandb") or {}).get("id"))
-        for seed in range(args.start_seed, args.start_seed + args.episodes):
-            if getattr(args, "reset_policy_seed_per_episode", False):
-                torch.manual_seed(args.policy_seed)
-            reset_start = time.monotonic()
-            obs, _ = env.reset(seed=seed)
-            validate_env(env, contract)
-            reset_seconds = time.monotonic() - reset_start
-            preprocess_start = time.monotonic()
-            adapted, _ = adapt_observation(obs, env.unwrapped.agent, config, contract=contract)
-            preprocess_seconds = time.monotonic() - preprocess_start
-            history = deque([adapted] * policy.config.n_obs_steps, maxlen=policy.config.n_obs_steps)
-            pending = deque()
-            success_once, success_end, clipped, action_values, inferences = False, False, 0, 0, 0
-            inference_seconds = 0.0
-            simulation_seconds = 0.0
-            executed_clipped, executed_values = 0, 0
-            low, high = (torch.tensor(x) for x in action_bounds(contract))
-            episode_trace = []
-            for step in range(args.max_steps):
-                if not pending:
-                    policy_obs = {key: torch.stack([frame[key] for frame in history], dim=1).to(device)
-                                  for key in adapted}
-                    if device.type == "cuda":
-                        torch.cuda.synchronize(device)
-                    inference_start = time.monotonic()
-                    prediction = policy.predict_action(policy_obs)["action"][0].cpu()
-                    inference_seconds += time.monotonic() - inference_start
-                    inferences += 1
-                    clipped += int(((prediction < low) | (prediction > high)).sum())
-                    action_values += prediction.numel()
-                    pending.extend(prediction)
-                action = pending.popleft()
-                executed_clipped += int(((action < low) | (action > high)).sum())
-                executed_values += action.numel()
-                step_start = time.monotonic()
-                executed = clip_action(action, contract)
-                obs, _, _, truncated, info = env.step(executed.numpy())
-                simulation_seconds += time.monotonic() - step_start
-                success_end = bool(torch.as_tensor(info["success"]).item())
-                success_once |= success_end
-                episode_trace.append({"step": step + 1, **task_metrics(env, info),
-                                      "action": executed.tolist()})
-                # 不因瞬时 success/terminated 提前结束；统一执行到任务评估上限。
-                if bool(torch.as_tensor(truncated).item()):
-                    break
-                preprocess_start = time.monotonic()
-                adapted, _ = adapt_observation(obs, env.unwrapped.agent, config, contract=contract)
-                preprocess_seconds += time.monotonic() - preprocess_start
-                history.append(adapted)
-            result = {"seed": seed, "steps": step + 1, "success_once": success_once,
-                      "success_end": success_end, "inferences": inferences,
-                      "mean_inference_seconds": inference_seconds / max(1, inferences),
-                      "reset_seconds": reset_seconds, "preprocess_seconds": preprocess_seconds,
-                      "simulation_and_render_seconds": simulation_seconds,
-                      "predicted_action_clip_fraction": clipped / max(1, action_values),
-                      "executed_action_clip_fraction": executed_clipped / max(1, executed_values)}
-            if episode_trace:
-                result.update({"final_task_metrics": {k: v for k, v in episode_trace[-1].items()
-                                                       if k not in ("step", "action")},
-                               "final_arm_qvel_maxabs": episode_trace[-1]["arm_qvel_maxabs"],
-                               "success_steps": sum(x["success"] for x in episode_trace),
-                               "last40_success_fraction": sum(x["success"] for x in episode_trace[-40:]) / min(40, len(episode_trace))})
-                if "goal_error_m" in episode_trace[-1]:
-                    result.update(final_goal_error_m=episode_trace[-1]["goal_error_m"],
-                                  min_goal_error_m=min(x["goal_error_m"] for x in episode_trace))
-                if "is_grasped" in episode_trace[-1]:
-                    result.update(grasped_once=any(x["is_grasped"] for x in episode_trace),
-                                  grasped_end=episode_trace[-1]["is_grasped"])
-                if "is_tool_grasped" in episode_trace[-1]:
-                    result.update(tool_grasped_once=any(x["is_tool_grasped"] for x in episode_trace),
-                                  tool_cube_contact_once=any(x["tool_cube_contact"] for x in episode_trace),
-                                  grasped_tool_contact_once=any(x["is_tool_grasped"] and x["tool_cube_contact"]
-                                                               for x in episode_trace))
-                traces.append({"seed": seed, "steps": episode_trace})
-            if args.save_video:
-                encode_start = time.monotonic()
-                env.flush_video(name=f"seed_{seed}", verbose=True)
-                video_path = video_dir / f"seed_{seed}.mp4"
-                if not video_path.is_file() or not video_path.stat().st_size:
-                    raise RuntimeError(f"视频录制未生成有效文件：{video_path}")
-                result["video_path"] = str(video_path)
-                result["video_encoding_seconds"] = time.monotonic() - encode_start
-            results.append(result)
-            print(json.dumps(result), flush=True)
-            logger.log_episode(result, len(results), upload_video=args.wandb_upload_videos, fps=video_fps)
+        rollout = rollout_policy(
+            policy, contract, device=device, episodes=args.episodes, start_seed=args.start_seed,
+            policy_seed=args.policy_seed, max_steps=args.max_steps,
+            reset_policy_seed_per_episode=getattr(args, "reset_policy_seed_per_episode", False),
+            video_dir=video_dir, video_episodes=args.episodes if args.save_video else 0,
+            video_fps=args.video_fps, save_trace=getattr(args, "save_trace", False),
+            on_episode=lambda result, index, fps: (
+                results.append(result),
+                logger.log_episode(result, index, upload_video=args.wandb_upload_videos, fps=fps)))
+        video_fps = rollout["video_fps"]
         completed = True
     finally:
-        try:
-            env.close()
-        finally:
-            if logger is not None:
-                logger.finish({"eval/success_once_rate": sum(r["success_once"] for r in results) / max(1, len(results)),
-                               "eval/success_end_rate": sum(r["success_end"] for r in results) / max(1, len(results)),
-                               "eval/episodes": len(results)}, exit_code=0 if completed else 1)
+        if logger is not None:
+            logger.finish({"eval/success_once_rate": sum(r["success_once"] for r in results) / max(1, len(results)),
+                           "eval/success_end_rate": sum(r["success_end"] for r in results) / max(1, len(results)),
+                           "eval/episodes": len(results)}, exit_code=0 if completed else 1)
     report = {"algorithm": "flow_dp3", "encoder": policy.config.pointcloud_encoder_type,
               "representation": policy.config.pointcloud_representation, "ablation": checkpoint["ablation"],
               "pointcloud_input": checkpoint["pointcloud_input"],
@@ -193,9 +105,10 @@ def evaluate(args):
     if getattr(args, "save_trace", False):
         trace_path.write_text(json.dumps({"checkpoint_sha256": report["checkpoint_sha256"],
                                          "n_action_steps": policy.config.n_action_steps,
-                                         "episodes": traces}, ensure_ascii=False, indent=2) + "\n")
+                                         "episodes": rollout["traces"]}, ensure_ascii=False, indent=2) + "\n")
     print(f"成功率 once={report['success_once_rate']:.3f}, end={report['success_end_rate']:.3f}；报告={args.output}")
 
+    return report
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)

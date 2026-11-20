@@ -18,6 +18,7 @@ from obs_adapter import config_from_contract
 from task_registry import TASKS
 from control_modes import CONTROL_CHOICES
 from pointcloud_inputs import ABLATIONS, ablation_group
+from rollout_evaluator import TrainingRollout, add_rollout_args
 
 from runtime_utils import (DEFAULT_CONFIG, canonical, load_config, save_checkpoint,
                            select_device, sha256, to_device, CHECKPOINT_VERSION,
@@ -117,7 +118,10 @@ def train(args):
         output = resume_dir
     elif output.exists() and any(output.iterdir()):
         raise FileExistsError(f"输出目录非空：{output}；请选择新目录或显式 --resume")
-    if step >= steps:
+    rollout = TrainingRollout(args, (checkpoint or {}).get("rollout"))
+    if rollout.last_eval_step > step:
+        raise ValueError("checkpoint 的评测进度超过训练步数")
+    if step > steps or (step == steps and not rollout.due(step)):
         raise ValueError(f"目标 steps={steps} 必须大于已训练 step={step}")
     output.mkdir(parents=True, exist_ok=True)
     import yaml
@@ -130,6 +134,7 @@ def train(args):
            "train_episodes": training.episodes, "val_episodes": validation.episodes,
            "train_windows": len(training), "val_windows": len(validation),
            "parameter_count": sum(p.numel() for p in model.parameters()), "batch_size": batch_size}
+    run["rollout"] = rollout.state_dict()
     run["encoder_parameter_count"] = sum(p.numel() for p in model.distance_encoder.parameters())
     (output / "run.json").write_text(json.dumps(run, ensure_ascii=False, indent=2) + "\n")
     print(json.dumps(run, ensure_ascii=False), flush=True)
@@ -142,7 +147,46 @@ def train(args):
                                   "train", resume=bool(args.resume), previous=(checkpoint or {}).get("wandb"))
         run["wandb"] = logger.metadata
         (output / "run.json").write_text(json.dumps(run, ensure_ascii=False, indent=2) + "\n")
+        def checkpoint_payload():
+            return {"format_version": CHECKPOINT_VERSION, "config": config, "contract": training.contract,
+                    "pointcloud_input": input_contract, "ablation": group, "data_group": training.group_name,
+                    "data_sha256": fingerprint, "model": model.state_dict(), "ema": ema.state_dict(),
+                    "optimizer": optimizer.state_dict(), "scheduler": scheduler.state_dict(),
+                    "step": step, "batch_size": batch_size, "best_validation": best_validation,
+                    "rollout": rollout.state_dict(), "wandb": logger.metadata,
+                    "sampler_rng": sampler.get_state(), "torch_rng": torch.get_rng_state(),
+                    "cuda_rng": torch.cuda.get_rng_state_all() if device.type == "cuda" else None}
+
+        # The loaded CPU payload can be large; the live model/optimizer now own the state.
+        checkpoint = None
         with (output / "metrics.jsonl").open("a") as metrics:
+            def finish_step(record):
+                is_best_success = False
+                if rollout.due(step):
+                    optimizer.zero_grad(set_to_none=True)
+                    # A failed/interrupted evaluation can resume this exact update.
+                    save_checkpoint(output / "last.pt", checkpoint_payload())
+                    summary, is_best_success, report_path = rollout.evaluate(
+                        ema, training.contract, device, step, output)
+                    record["rollout"] = summary
+                    record["rollout_report"] = report_path
+                metrics.write(json.dumps(record, allow_nan=False) + "\n")
+                metrics.flush()
+                if (step == 1 or step % args.wandb_log_every == 0 or step == steps or
+                        "val_loss" in record or "rollout" in record):
+                    # Same W&B run and global_step for loss and closed-loop success.
+                    logger.log_training(record)
+                if step == 1 or step % 10 == 0 or step == steps or "rollout" in record:
+                    print(json.dumps(record), flush=True)
+                if step % settings["checkpoint_every"] == 0 or step == steps or "rollout" in record:
+                    payload = checkpoint_payload()
+                    if is_best_success:
+                        save_checkpoint(output / "best_success.pt", payload)
+                    save_checkpoint(output / "last.pt", payload)
+
+            # A pre-evaluation last.pt has an update but no completed evaluation yet.
+            if rollout.due(step):
+                finish_step({"step": step})
             while step < steps:
                 model.train()
                 batch = to_device(sample_batch(training, batch_size, sampler), device)
@@ -158,38 +202,21 @@ def train(args):
                 step += 1
                 record = {"step": step, "train_loss": float(loss.detach().cpu()),
                           "grad_norm": float(grad_norm.cpu()), "lr": scheduler.get_last_lr()[0], "ema_decay": decay}
-                is_best = False
+                del batch, loss, grad_norm
                 if step % settings["val_every"] == 0 or step == steps:
-                    # 固定独立验证随机流，并恢复训练 RNG；不让验证影响后续训练采样。
+                    # Fixed independent validation RNG; no effect on training sampling.
                     with torch.random.fork_rng(devices=[device.index or 0] if device.type == "cuda" else []), torch.no_grad():
                         torch.manual_seed(settings["seed"] + 100)
                         generator = torch.Generator().manual_seed(settings["seed"] + 101)
                         losses = [ema.compute_loss(to_device(sample_batch(validation, batch_size, generator), device))
                                   for _ in range(settings["val_batches"])]
                         record["val_loss"] = float(torch.stack(losses).mean().cpu())
+                        del losses
                     if not math.isfinite(record["val_loss"]):
                         raise FloatingPointError("验证损失非有限")
-                    is_best = record["val_loss"] < best_validation
+                    # Loss remains diagnostic; it never selects or triggers a checkpoint.
                     best_validation = min(best_validation, record["val_loss"])
-                metrics.write(json.dumps(record) + "\n")
-                metrics.flush()
-                if step == 1 or step % args.wandb_log_every == 0 or step == steps or "val_loss" in record:
-                    logger.log_training(record)
-                if step == 1 or step % 10 == 0 or step == steps:
-                    print(json.dumps(record), flush=True)
-                if is_best or step % settings["checkpoint_every"] == 0 or step == steps:
-                    payload = {"format_version": CHECKPOINT_VERSION, "config": config, "contract": training.contract,
-                               "pointcloud_input": input_contract, "ablation": group,
-                               "data_group": training.group_name,
-                               "data_sha256": fingerprint, "model": model.state_dict(), "ema": ema.state_dict(),
-                               "optimizer": optimizer.state_dict(), "scheduler": scheduler.state_dict(),
-                               "step": step, "batch_size": batch_size, "best_validation": best_validation,
-                               "wandb": logger.metadata,
-                               "sampler_rng": sampler.get_state(), "torch_rng": torch.get_rng_state(),
-                               "cuda_rng": torch.cuda.get_rng_state_all() if device.type == "cuda" else None}
-                    save_checkpoint(output / "last.pt", payload)
-                    if is_best:
-                        save_checkpoint(output / "best.pt", payload)
+                finish_step(record)
         completed = True
     finally:
         training.close()
@@ -198,6 +225,9 @@ def train(args):
             summary = {"train/final_step": step}
             if math.isfinite(best_validation):
                 summary["val/best_loss"] = best_validation
+            if rollout.best_success_rate is not None:
+                summary["rollout/best_success_end_rate"] = rollout.best_success_rate
+                summary["rollout/best_step"] = rollout.best_step
             logger.finish(summary, exit_code=0 if completed else 1)
     print(f"完成 {step} updates；{time.monotonic() - started:.1f}s；checkpoint={output / 'last.pt'}", flush=True)
 
@@ -216,6 +246,7 @@ def main():
     parser.add_argument("--batch-size", type=int)
     parser.add_argument("--resume", type=Path)
     add_wandb_args(parser)
+    add_rollout_args(parser)
     parser.add_argument("--wandb-log-every", type=int, default=10, help="每多少次更新记录 W&B；首步、验证和末步始终记录")
     train(parser.parse_args())
 

@@ -97,11 +97,28 @@ class LoggingTests(unittest.TestCase):
             self.assertEqual(sdk.runs[-1].logs[-1]["episode"], 1)
             restored.finish()
 
+    def test_rollout_success_uses_training_step_and_same_wandb_run(self):
+        sdk = FakeSDK()
+        with tempfile.TemporaryDirectory() as directory, patch("experiment_logging.require_wandb", return_value=sdk):
+            logger = ExperimentLogger(args(), directory, {}, "train")
+            rng = torch.get_rng_state()
+            logger.log_training({"step": 10000, "train_loss": .2,
+                                 "rollout": {"success_end_rate": .4, "success_once_rate": .6,
+                                             "episodes": 20, "elapsed_seconds": 12.5}})
+            self.assertEqual(len(sdk.runs), 1)
+            self.assertIn(("rollout/*", {"step_metric": "global_step"}), sdk.runs[0].metrics)
+            self.assertEqual(sdk.runs[0].logs[-1], {
+                "global_step": 10000, "train/loss": .2, "rollout/success_end_rate": .4,
+                "rollout/success_once_rate": .6, "rollout/episodes": 20, "rollout/elapsed_seconds": 12.5})
+            torch.testing.assert_close(torch.get_rng_state(), rng, atol=0, rtol=0)
+            logger.finish()
+
     @unittest.skipUnless(importlib.util.find_spec("wandb"), "需要安装真实 W&B SDK 才能执行离线检查")
     def test_real_sdk_offline(self):
         with tempfile.TemporaryDirectory() as directory:
             logger = ExperimentLogger(args(), directory, {"test": "offline"}, "test")
-            logger.log_training({"step": 1, "train_loss": .5, "val_loss": .6})
+            logger.log_training({"step": 10000, "train_loss": .5, "val_loss": .6,
+                                 "rollout": {"success_end_rate": .25, "success_once_rate": .5, "episodes": 20}})
             logger.finish()
             self.assertTrue(list((Path(directory) / "wandb").rglob("*.wandb")))
 
