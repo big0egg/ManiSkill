@@ -142,7 +142,8 @@ def train(args):
     logger = None
     completed = False
     try:
-        args.wandb_name = f"{getattr(args, 'wandb_name', None) or output_root.name}-{group}-seed_{settings['seed']}"
+        name_prefix = getattr(args, "wandb_name", None) or training.contract["env_id"].lower()
+        args.wandb_name = f"{name_prefix}-{group}-seed{settings['seed']}"
         logger = ExperimentLogger(args, output, {**config, "runtime": run, "target_steps": steps},
                                   "train", resume=bool(args.resume), previous=(checkpoint or {}).get("wandb"))
         run["wandb"] = logger.metadata

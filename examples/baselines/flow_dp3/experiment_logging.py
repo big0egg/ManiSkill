@@ -16,7 +16,7 @@ def add_wandb_args(parser):
     parser.add_argument("--wandb-mode", choices=("disabled", "online", "offline"), default="disabled")
     parser.add_argument("--wandb-project", help="默认 flow_dp3；恢复时默认沿用保存的 project")
     parser.add_argument("--wandb-entity", help="W&B 个人或团队 workspace；默认使用登录账号")
-    parser.add_argument("--wandb-name", help="网页显示名称；默认输出目录名")
+    parser.add_argument("--wandb-name", help="网页显示名称；训练时用作前缀，默认小写任务ID，再追加组别和seed种子号")
     parser.add_argument("--wandb-run-id", help="可选 run ID；恢复训练时自动沿用已保存的 ID")
 
 

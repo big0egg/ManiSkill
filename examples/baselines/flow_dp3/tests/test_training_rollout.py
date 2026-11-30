@@ -233,12 +233,16 @@ class TrainingTests(unittest.TestCase):
             directory = Path(temporary)
             data, config = self.create_experiment(directory)
             with simulator_patches():
-                training_entry.train(self.args(directory/"continuous", data, config))
+                initial = self.args(directory/"continuous", data, config)
+                training_entry.train(initial)
+                self.assertEqual(initial.wandb_name, "pickcube-v1-D-seed42")
                 training_entry.train(self.args(directory/"split", data, config, steps=2))
                 checkpoint = directory/"split/D/seed_42/last.pt"
                 restored = self.args(directory/"split", data, config, resume=checkpoint)
                 restored.rollout_every = restored.rollout_episodes = restored.rollout_video_episodes = None
+                restored.wandb_name = "pickcube-v2"
                 training_entry.train(restored)
+                self.assertEqual(restored.wandb_name, "pickcube-v2-D-seed42")
                 training_entry.train(self.args(directory/"no-eval", data, config, every=0))
             full, split, no_eval = [self.load(directory/name) for name in ("continuous", "split", "no-eval")]
             self.assert_states_equal(full, split)

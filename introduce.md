@@ -123,9 +123,9 @@ for FLOW_GROUP in A B C D; do
         --config "$FLOW_CONFIG" --ablation "$FLOW_GROUP" \
         --env-id "$FLOW_TASK" --data "$FLOW_DATA" \
         --output "$FLOW_ROOT/runs" --device cuda:0 \
-        --batch-size 2 --steps 30000 \
+        --batch-size 48 --steps 30000 \
         --rollout-every 10000 --rollout-episodes 20 --rollout-start-seed 2000 \
-        --wandb-mode online --wandb-project flow_dp3
+        --wandb-mode online --wandb-project maniskill
 done
 ```
 
