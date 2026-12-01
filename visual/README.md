@@ -1,288 +1,143 @@
-# EE示范与点云可视化
+# ManiSkill3 可视化
 
-当前数据采用单分支EE格式，默认示例数据为 `.runtime/flow_dp3/ablation-validation/demos.h5`。专家视频位于 `<数据名>-videos-full/ee/`，策略视频由评估脚本生成。`--control-mode ee` 可选，仅校验任务控制器。
+三个模块对应参考项目 introduce.md 第 10 章，使用 ManiSkill3 的专家 HDF5、FlowDP3 checkpoint 和相机覆盖记录。脚本及输出都放在 visual/ 下。
 
-新数据独立保存基座XYZ，并保留同索引距离缓存。工具核对 `v=p-e` 和 `d=‖v‖`；同步回放额外逐帧比较独立XYZ。点云颜色只用于显示，不输入模型。旧实验产物已清理，以下命令的数据路径应指向新录制文件。
+| 模块 | 入口 | 输入 | 输出 |
+| --- | --- | --- | --- |
+| 单帧点云与末端矢量 | pointcloud.py | 专家 HDF5 和对应 raw HDF5，或缓存 frame.npz | 原始点云、FPS、32 条矢量叠加、512 条纯矢量，PNG、PDF、交互 HTML 和 PLY |
+| t-SNE 编码特征 | tsne/collect.py、tsne/plot.py | 模型和训练专家数据，真实闭环观测 | 64 维特征、样本索引、动作、三栏分布图和原空间距离统计 |
+| 相机与 SA1/SA2 | coverage.py | 已完成的同状态多机位覆盖实验 | 七机位四联图、采集视角与三维视角配图、机位图、SA 覆盖图 |
 
-## 0. 查看帮助与快速使用
+## 环境与检查样例
 
-两个 Python 工具都支持 `--help`，也可以写成 `-h`。帮助显示后立即退出，不读取数据、不启动窗口或仿真：
+从项目根目录运行。run.sh 使用 .runtime/visual-venv，复用本地 ROCm 主环境和已有资产，并设置 CPU PhysX、Mesa 软件 Vulkan 和单线程计算环境。首次部署依赖可运行下面的命令。
 
-```bash
-cd /home/bigegg/ManiSkill
-.runtime/env-rocm/bin/python -B visual/pointcloud.py --help
-.runtime/env-rocm/bin/python -B visual/export_videos.py --help
-```
-
-`--help` 中的 `{both,fps,distance}` 表示只能从这三个字符串中选一个；例如写
-`--export-view fps`，不要填写花括号。`PNG`、`DATASET` 等大写词是填写位置的提示，
-需要替换成实际文件路径。完整取值、默认值和示例见下方参数表。
-
-在本机无需桌面窗口即可生成左右对照图和视频：
-
-```bash
-.runtime/env-rocm/bin/python -B visual/pointcloud.py \
-  --dataset .runtime/flow_dp3/ablation-validation/demos.h5 \
-  --episode 0 --frame 0 \
-  --export-backend matplotlib --export-view both \
-  --fps 20 \
-  --png .runtime/flow_dp3/my-cloud-comparison.png \
-  --video .runtime/flow_dp3/my-cloud-comparison.mp4
-```
-
-PNG 保存第0帧，MP4 保存第0帧到该轨迹末帧。只需要图片时删除 `--video` 及其路径；
-只需要视频时删除 `--png` 及其路径。所有输出都拒绝覆盖，重复执行需换新文件名。
-
-参数的填写规则：
-
-- 开关参数只写名称，例如 `--pick-points`、`--play`、`--all`；不要在后面填 `True`、`False` 或 `1`。不写表示关闭。
-- 数值参数后填一个数字，例如 `--frame 30`、`--near-radius 1.0`；米、FPS 等单位不用写进命令。
-- 路径参数支持绝对路径或相对当前工作目录的路径；带空格的路径用引号包住。输入文件必须存在，输出父目录会自动创建。
-- `pointcloud.py` 的 `--episode` 一次填一条；`export_videos.py` 的 `--episodes` 可用空格分隔填写多条，例如 `--episodes 0 2 54`。
-- 参数属于各自脚本，不能混用；例如 `--export-view` 仅用于 `pointcloud.py`，`--all` 仅用于 `export_videos.py`。
-
-## 1. 安装 Open3D 可视化环境
-
-先按根目录 README 建立本地 env-rocm、mesa-env 和 constraints-rocm.txt，再执行：
-
-```bash
-cd /home/bigegg/ManiSkill
+~~~bash
 bash visual/setup_env.sh
-```
+~~~
 
-脚本使用 `.runtime/env-rocm/bin/python`在 `.runtime/visual-venv`创建可视化 venv，复用主环境框架，新增包仅安装到这个 venv。安装时使用 constraints-rocm.txt，Linux x86_64 采用 open3d-cpu==0.19.0，不额外调整主环境的日志依赖。
+本机的预览输出在 [outputs/pickcube-v1-preview-20261130](outputs/pickcube-v1-preview-20261130/)。从 [检查报告](outputs/pickcube-v1-preview-20261130/report.md) 进入三个模块的图和核验记录。
 
-默认使用公共 PyPI 镜像。需要其他下载源时可通过变量指定，例如：
+三个模块已按学院格式审查表第15项调整为白底、中文标注、下置分图题和“名称/单位”坐标。静态图原生宽154 mm，PNG为300 dpi，图内文字统一10.5 pt。字体优先使用宋体与Times New Roman；当前本机与参考项目一样使用Noto Serif CJK SC及Liberation Serif作为替代，严格字体要求尚需补齐对应字体。具体条目、字体配置和论文排版事项见 [论文插图格式](THESIS_FIGURES.md)。
 
-```bash
-VISUAL_PIP_INDEX_URL=https://pypi.org/simple/ bash visual/setup_env.sh
-```
+所有距离色条统一竖直放在整幅图的右侧。默认三维展示方位角改为-135度，使Z轴的轴线和刻度位于左侧，Y轴位于底部左侧，X轴位于底部右侧；静态图和HTML初始视角保持对应。更新仅改变展示角度，原始XYZ、距离、相机标定和采集视角的投影保持一致。
 
-下载未完成时先处理本机网络，再重新执行脚本。Open3D 交互、Open3D 离屏导出和 PLY 导出需要安装完成；本机尚未验收 Open3D 桌面交互。
+已有样例可直接从缓存重绘，保留原数值文件与t-SNE二维坐标；脚本替换图前会备份旧目录。
 
-Matplotlib 点云 PNG/MP4 和场景视频直接使用 `.runtime/env-rocm/bin/python`，无需 Open3D。单独查看已保存的点云不需要运行仿真；场景视频回放还需要主环境中的 ManiSkill、SAPIEN、原始轨迹和项目 Mesa ICD。
+~~~bash
+bash visual/run.sh restyle.py \
+    --input-dir visual/outputs/pickcube-v1-preview-20261130
+bash visual/run.sh review.py \
+    --input-dir visual/outputs/pickcube-v1-preview-20261130
+~~~
 
-## 2. 点云显示与可选点击坐标
+## 1. 单帧点云与末端矢量
 
-```bash
-# 默认：基座系点云、基座坐标轴、距离着色和24条从末端出发的矢量线。
-.runtime/visual-venv/bin/python -B visual/pointcloud.py --episode 0
+以下选取 PickCube-v1 的第 58 条已准备示范、第 52 帧。episode 和 frame 从 0 开始。四张图来自同一帧，坐标以机器人基座为原点，距离单位为米。原始点云通过已保存的 EE 动作重放后获取，采样点使用数据集中的独立 XYZ，并逐点核对重放结果。
 
-# 开启选点；点击点即可在侧栏和终端查看坐标。
-.runtime/visual-venv/bin/python -B visual/pointcloud.py --episode 0 --pick-points
+~~~bash
+bash visual/run.sh pointcloud.py \
+    --dataset .runtime/flow_dp3/pickcube-ablation-001/demos.h5 \
+    --episode 58 --frame 52 --vectors 32 --export-ply \
+    --output-dir visual/outputs/pickcube-pointcloud-review
+~~~
 
-# 放大末端附近1米内的点；适合检查夹爪、方块等近处细节。
-.runtime/visual-venv/bin/python -B visual/pointcloud.py \
-  --episode 0 --pick-points --near-radius 1
-```
+| 文件 | 内容 |
+| --- | --- |
+| 01_raw.png、01_raw.pdf、01_raw.html | 有效点过滤之后、crop 和预采样之前的原始点云 |
+| 02_fps.* | 数据集保存的 512 点 |
+| 03_overlay.* | 512 点、同帧 TCP 和 32 条等距离排序间隔抽取的矢量 |
+| 04_vectors.* | TCP 到全部 512 个点的真实长度矢量 |
+| comparison.png、comparison.pdf | 相同展示视角、相同坐标范围的 2×2 图 |
+| frame.npz | 原始点、采样点、TCP、距离、像素索引和标定，用于直接重绘 |
+| camera.json | 三维展示的 elev、azim、坐标范围和 HTML 初始视角 |
+| manifest.json | 数据源、帧号、点数、显示范围内点数、矢量索引和逐点核验误差 |
+| raw.ply、fps.ply | 带 --export-ply 时导出的基座系 XYZ |
 
-`--pick-points` 默认关闭。开启后单击选点，显示原始点索引、基座系 XYZ（米）、
-相对末端 XYZ（米）、距离（米）和原始策略四维特征。点选取使用投影后的实际数据点，
-点击空白不会虚构坐标；重叠点优先选择前景点。按下鼠标时暂停播放，拖动仍旋转视角，滚轮缩放。
-侧栏可切换 episode、拖动帧滑块、前后单步及播放/暂停，选点信息切帧后清空。
-点索引仅在当前帧有意义，FPS 采样点之间不表示跨帧物体对应。
+交互 HTML 支持旋转、缩放和读取点坐标，使用同目录内的 plotly.min.js。复制 HTML 时一并保留该文件。--no-html 只导出静态图，--dpi 控制 PNG 分辨率，--vectors 控制叠加图的线段数量。纯矢量图始终展示全部采样点对应的矢量。
 
-默认基座坐标轴位于机器人基座原点，X/Y/Z 为红/绿/蓝；TCP 为青色，目标为绿色。
-前三通道是基座轴方向上的相对末端位移，不是末端局部旋转坐标。
-第四通道是距离，不是 RGB/透明度。显示位置与距离按数据集 `length_scale` 还原为米：
+已缓存的帧可以直接在 CPU 上重绘。--display-camera 可以引用先前保存的 camera.json，使不同数据共用展示范围。修改 camera.json 的 limits 可查看更多原始背景，manifest.json 同时记录全体原始点数和展示范围内的点数。
 
-```text
-relative_xyz_m = features[:3] * length_scale
-base_xyz_m = relative_xyz_m + state[tcp_base_position]
-distance_m = features[3] * length_scale
-```
+~~~bash
+bash visual/run.sh pointcloud.py \
+    --frame-data visual/outputs/pickcube-v1-preview-20261130/pointcloud/frame.npz \
+    --display-camera visual/outputs/pickcube-v1-preview-20261130/pointcloud/camera.json \
+    --output-dir visual/outputs/pickcube-pointcloud-redraw
+~~~
 
-### `pointcloud.py` 完整参数
+更换任务时设置对应的 --dataset。原数据迁移后可用 --raw-source 指定原始 raw HDF5。脚本用数据集元数据定位 raw 轨迹，恢复其初态并执行 EE 动作。到选中帧时核对 state、pointcloud_xyz、pointcloud_distance，随后生成四图。
 
-除 `--help` 外，参数均可省略；但服务器没有桌面时须至少指定 `--png`、`--video`、`--ply` 中的一项。
-不指定这三项会打开 Open3D 交互窗口。当前数据集有100条轨迹，索引为 `0` 到 `99`。
+## 2. t-SNE 点云编码特征
 
-| 参数 | 可填内容 / 范围 | 默认值（不写参数时） | 作用与填写示例 |
-| --- | --- | --- | --- |
-| `-h` / `--help` | 开关，不填值 | 不显示帮助 | 显示用法并退出：`--help` |
-| `--dataset` | 已存在的训练 `.h5` 文件路径 | 项目内 `.runtime/flow_dp3/ablation-validation/demos.h5` | 指定输入：`--dataset /home/bigegg/ManiSkill/.runtime/flow_dp3/ablation-validation/demos.h5` |
-| `--episode` | 一个非负整数索引，或 HDF5 中已有的完整轨迹名称 | `0` | 索引按名称排序，从0开始；当前可填 `0`～`99`，如 `--episode 54` 或 `--episode episode_00054` |
-| `--frame` | 整数，`0`～当前轨迹的动作数 `T`，含两端 | `0` | GUI 初始帧、PNG/PLY 保存帧、MP4 起始帧；如 `--frame 30`。当前 episode 0 可填 `0`～`74`，其他轨迹长度不同 |
-| `--coordinate-frame` | 只能填 `base` 或 `relative` | `base` | `base`：机器人基座坐标系；`relative`：原点平移到当前 TCP，方向仍为基座轴。例：`--coordinate-frame relative` |
-| `--near-radius` | 有限正数，单位米，例如 `0.5`、`1`、`2.0`；不可填 `0` 或负数 | 不过滤，显示全部点 | 只显示距 TCP 不超过指定半径的点，两图同步过滤；例：`--near-radius 1`。想看全部点就省略此参数 |
-| `--vector-count` | 任意非负整数，例如 `0`、`24`、`128`、`512` | `24` | `0` 关闭矢量线；实际数量不超过当前显示点数。当前完整点云有512点，`--vector-count 512` 可画全部；FPS 单图不画矢量 |
-| `--point-size` | 有限正数，例如 `3`、`6`、`8.5` | `6` | 点的显示大小；数值越大点越明显。例：`--point-size 8` |
-| `--color-max` | 有限正数，单位米，例如 `1`、`5`、`20` | 有近处过滤时取 `near-radius`，否则取整条轨迹最大距离 | 固定距离色标上限，超过上限颜色饱和，不移除点；例：`--color-max 1`。FPS 单图不用距离色标 |
-| `--fps` | 有限正数，例如 `10`、`20`、`30` | `20` | GUI 播放及导出 MP4 的每秒帧数；只改播放速度，不重新采样观测。例：`--fps 20` |
-| `--play` | 开关，不填值 | 关闭 | GUI 启动后自动播放：`--play`。离屏导出不使用此开关 |
-| `--pick-points` | 开关，不填值 | 关闭 | GUI 单击点查看坐标、距离和策略特征：`--pick-points`。需要桌面，不可与 `--png`、`--video`、`--ply` 同用 |
-| `--export-backend` | 只能填 `matplotlib` 或 `open3d` | `matplotlib` | PNG/MP4 渲染后端；`matplotlib` 适合无桌面的服务器；`open3d` 需安装 Open3D 并提供 EGL/Mesa。例：`--export-backend matplotlib`。GUI/PLY 始终使用 Open3D |
-| `--export-view` | 只能填 `both`、`fps` 或 `distance` | `both` | `both`：左 FPS 点云、右距离矢量，1920×768；`fps`：仅 FPS XYZ 点云，960×768；`distance`：原距离矢量单图，960×768。例：`--export-view fps`。仅影响 Matplotlib PNG/MP4 |
-| `--png` | 一个新的 `.png` 文件路径，不能是目录 | 不导出图片 | 保存 `--frame` 指定的观测帧：`--png .runtime/flow_dp3/my-frame.png` |
-| `--video` | 一个新的 `.mp4` 文件路径，不能是目录 | 不导出视频 | 保存从 `--frame` 到末帧 `T` 的所有观测：`--video .runtime/flow_dp3/my-cloud.mp4` |
-| `--ply` | 一个新的 `.ply` 文件路径，不能是目录 | 不导出 PLY | 保存 `--frame` 指定帧的点坐标与距离颜色；需 Open3D，不包含基座坐标轴：`--ply .runtime/flow_dp3/my-cloud.ply` |
+采集在同一个模型内对比训练专家和闭环推理。取 distance_encoder.output_projection 的 64 维输出，每个决策时刻使用观测窗口最新一帧。该位置对应参考项目中与状态拼接之前的点云条件特征。
 
-`--png`、`--video`、`--ply` 可组合使用，但输出路径必须互不相同。
-`--export-view fps` 中的 `fps` 指最远点采样（Farthest Point Sampling）；
-`--fps 20` 中的 FPS 指视频每秒帧数，两者含义不同。
+专家轨迹按 checkpoint 的 seed 和 val_ratio 重建实际训练划分，并以模型 n_action_steps 为间隔取观测。首次采集将同一观测分别送入离线 condition 和真实 predict_action，核对点云编码向量。闭环端直接记录策略预测时的编码输出，并调用原 rollout_policy 完成每局原任务步数。
 
-整条轨迹使用固定初始相机范围、固定色标，切帧不重新缩放。
+~~~bash
+bash visual/run.sh tsne/collect.py \
+    --training-root .runtime/flow_dp3/pickcube-ablation-001/runs \
+    --task PickCube-v1 --groups D --train-seed 42 --checkpoint last \
+    --expert-episodes 20 --episodes 5 --eval-seed 10000 \
+    --device cuda:0 --output-dir visual/outputs/pickcube-tsne-review
 
-### 云实例无桌面时
+bash visual/run.sh tsne/plot.py \
+    --input-dir visual/outputs/pickcube-tsne-review \
+    --perplexity 30 15 50
+~~~
 
-普通 GUI 和点击选点需要本地桌面、远程桌面或已配置的 X11 显示。
-没有 `DISPLAY`/`WAYLAND_DISPLAY` 的终端会给出提示，不能直接弹出交互窗口。
-无窗口点云导出使用 Matplotlib Agg 和 ImageIO/FFmpeg，CPU 绘制，无需 DISPLAY、Open3D、EGL 或 Vulkan。
-直接从训练 HDF5 生成点云，不需要原始 `.raw.h5`，也不启动仿真。
+--device cpu 可用于 CPU 推理。采集默认选 EMA，--raw-weights 选择原模型。--expert-episodes 0 使用全部训练专家，正整数则用 --random-seed 确定性抽取相应数量。--batch-size 仅控制离线专家特征提取。
 
-```bash
-# 指定帧的全场景左右对照 PNG；无需额外安装依赖。
-.runtime/env-rocm/bin/python -B visual/pointcloud.py --episode 0 --frame 30 \
-  --png .runtime/flow_dp3/cloud-frame30.png
+--checkpoint 支持 last 和 best_success，--checkpoint-file 可指定单组的任意 checkpoint。默认从 checkpoint 旁的 run.json 找到数据路径，--data-path 可指定迁移后的同一份数据，SHA-256 必须与 checkpoint 一致。
 
-# 末端附近点云 PNG 和整条轨迹 MP4，可同时导出。
-.runtime/env-rocm/bin/python -B visual/pointcloud.py --episode 0 --near-radius 1 \
-  --png .runtime/flow_dp3/cloud-near-frame0.png \
-  --video .runtime/flow_dp3/cloud-near-episode0.mp4
+四组对比使用 --groups A B C D，模型依次加载。采集检查四组的专家帧列表、数据指纹、任务和评测初态一致。last 模式还要求相同训练步数，best_success 模式在元数据中分别记录各组实际步数。
 
-# 显式选择后端；--frame 为视频起始帧，--fps 只影响播放速度。
-.runtime/env-rocm/bin/python -B visual/pointcloud.py --episode 0 --frame 30 \
-  --export-backend matplotlib --fps 20 \
-  --video .runtime/flow_dp3/cloud-from30.mp4
+| 文件 | 内容 |
+| --- | --- |
+| D/features.npz | N×64 的 float32 特征 |
+| D/samples.csv | 每行向量的来源、专家 HDF5 帧或闭环 episode/step/seed、末局与曾经成功标记 |
+| D/run.json | 模型指纹、步数、EMA/原权重、提取误差、专家划分及闭环结果 |
+| D/initial_states.json | 闭环重置初态和指纹，支持多组配对核验 |
+| D/predicted_actions.h5 | 各决策时刻预测动作块、实际执行动作及首次策略输入 |
+| figures/D_p30.png、.pdf、.svg | 来源、环境步时段、末局成败三个视图 |
+| figures/embedding.csv | t-SNE 二维坐标和对应原始样本索引 |
+| figures/distance_summary.csv | 全部 64 维样本到同一时段专家的近邻距离统计 |
+| figures/manifest.json | 平衡抽样数量、perplexity、随机种子和近邻设置 |
 
-# 分别导出 FPS 后点云与距离矢量单图。
-.runtime/env-rocm/bin/python -B visual/pointcloud.py --episode 0 --frame 30 \
-  --export-view fps --png .runtime/flow_dp3/cloud-fps-frame30.png
-.runtime/env-rocm/bin/python -B visual/pointcloud.py --episode 0 --frame 30 \
-  --export-view distance --png .runtime/flow_dp3/cloud-distance-frame30.png
+绘图在每组内部将专家与闭环样本一起拟合 t-SNE。按相同环境步数对两个来源等量抽样，三个视图共用二维坐标。Early/Middle/Late 依据原任务步数上限的三等分定义。原空间距离使用同一时段的 k 个最近专家，专家参照排除自身整条轨迹，k 默认 5。样本不够的时段在 CSV 中记录有效数量为 0。
 
-# 安装 Open3D 后仍可使用原有 EGL 离屏渲染。
-.runtime/visual-venv/bin/python -B visual/pointcloud.py --episode 0 \
-  --export-backend open3d --png .runtime/flow_dp3/cloud-open3d-frame0.png \
-  --ply .runtime/flow_dp3/cloud-frame0.ply
-```
+已有 features.npz 和 samples.csv 时只需执行 plot.py。输出目录必须为空，重新绘图时可用 --output-dir 指定新目录。二维图用于展示局部结构，距离统计和闭环成败可共同解释分布。
 
-Matplotlib PNG/MP4 默认1920×768，左右各显示一部分：左图以统一颜色展示 FPS 后的 XYZ 点云形状，
-右图展示同一批点的距离颜色与从 TCP 到点的矢量箭头，距离色标以米为单位。
-两图使用相同点索引、帧、坐标系、观察视角和坐标范围，均包含基座坐标轴、末端和目标标记。
-保存的特征为 `[relative_xyz, norm] / length_scale`，左图通过相对位移和 TCP 位置还原采样后点坐标；
-不重新执行 FPS。训练 HDF5 未保存点颜色，因此左图使用统一颜色，不能还原相机 RGB。
-默认采用基座坐标系；`--coordinate-frame relative` 会将两图原点同时平移到 TCP，轴方向不旋转。
-右图箭头表示恢复到米的相对位移，颜色表示其长度；默认只画24条箭头，距离着色覆盖全部显示点。
-`--export-view fps` 或 `--export-view distance` 导出960×768单图，后者保留原有距离矢量展示。
-视频保存从 `--frame` 到末帧 `T` 的所有观测，保持相机范围与色标固定。
-`--near-radius` 仅过滤显示点，矢量线从当前 TCP 到实际数据点；`--vector-count 0` 可关闭箭头。
+## 3. 相机位置与 SA1/SA2
 
-离屏导出不能与 `--pick-points` 同时使用。PLY 只包含当前显示点及距离颜色，
-不包含基座坐标轴；需要完整交互界面与原始四维特征时，应在桌面直接读取 HDF5。
-PNG/MP4 的后端选择不影响原有 Open3D GUI/选点功能或 PLY 导出。
-`--export-view` 仅作用于 Matplotlib PNG/MP4；Open3D 仍使用原有距离矢量单视图。
-选择 Open3D 后端时使用 EGL，SAPIEN 场景视频使用 Vulkan；两种渲染环境需要分别验证。
+本模块直接读取 2026-11-23 的覆盖实验原始记录、采样点和 frame_metrics.csv，并核对关键点计数。选择的 episode 使用覆盖 HDF5 中 ep_XXXXX 对应的专家 episode ID。
 
-## 3. 场景、相机、点云和状态同步视频
+~~~bash
+bash visual/run.sh coverage.py \
+    --experiment .runtime/flow_dp3/maniskill-pointcloud-coverage-20261123 \
+    --task PickCube-v1 --episode 58 --frame 52 \
+    --output-dir visual/outputs/pickcube-coverage-review
+~~~
 
-### `export_videos.py` 完整参数
+默认绘制记录中的全部机位。--cameras C0 C1 Corner 可选择部分机位，C0 的 SA 图始终生成。省略 --episode 和 --frame 时选择首条覆盖轨迹及其接触事件帧。其他帧号可从 formal/<任务>.h5 中的 ep_XXXXX/f_XXXX 查阅。
 
-本工具生成 RGB 场景、原点云相机、点云和状态曲线组成的同步视频；
-只需要点云 PNG/MP4 时使用上一节的 `pointcloud.py`。
+| 文件 | 内容 |
+| --- | --- |
+| C0/ 至 Corner/ 的 01_raw、02_fps、03_overlay、04_vectors | 各机位的 PNG 和 PDF 四图，--html 可追加可旋转预览 |
+| 各相机 comparison.png、.pdf | 同机位四联图，七机位共用展示角度、坐标范围和距离色标 |
+| 各相机 paired_views.png、.pdf | 左列为采集机位，右列为统一三维展示视角，上排为原始点，下排为同一批 512 点和 32 条矢量 |
+| camera_positions.png、.pdf | 相机实测世界位置、朝向和当前操作物体 |
+| sa_coverage_C0.png、.pdf | FPS 输入、SA1 和 SA2，灰点为输入，蓝色空心圈为中心，红点为可回溯的关键部位点 |
+| sa_indices_C0.npz | 原实现的中心、有效邻居、mask 和输入覆盖布尔数组 |
+| manifest.json | 实测标定、投影误差、关键点覆盖、半径、中心与邻居数 |
 
-| 参数 | 可填内容 / 范围 | 默认值（不写参数时） | 作用与填写示例 |
-| --- | --- | --- | --- |
-| `-h` / `--help` | 开关，不填值 | 不显示帮助 | 显示用法并退出：`--help` |
-| `--dataset` | 已存在的训练 `.h5` 文件路径 | 项目内 `.runtime/flow_dp3/ablation-validation/demos.h5` | 指定训练集：`--dataset .runtime/flow_dp3/ablation-validation/demos.h5` |
-| `--episodes` | 一个或多个非负整数索引或完整轨迹名称，用空格分隔，不能重复 | 有至少100条时选 `0 2 54 80 99`，否则取前5条或全部不足5条的轨迹 | 如 `--episodes 0 2 54` 或 `--episodes episode_00000 episode_00002`；当前整数索引范围 `0`～`99` |
-| `--all` | 开关，不填值 | 关闭 | 导出训练 HDF5 中全部轨迹：`--all`。与 `--episodes` 互斥 |
-| `--output` | 输出目录路径，不是 `.mp4` 文件路径 | 输入数据所在目录下的 `<数据集文件名去掉.h5>-visualization/` | 如 `--output .runtime/flow_dp3/my-scene-videos`，每条轨迹的 MP4 和报告写入此目录；建议选择新目录 |
-| `--raw-source` | 已存在的原始 `.raw.h5` 文件路径 | 优先使用训练集同目录同名 `.raw.h5`，不存在时用数据集 manifest 记录的来源路径 | 原始数据搬迁后指定：`--raw-source /mnt/data/pickcube-100-scene-v3.raw.h5`。同目录还需对应 `.raw.json`，两者哈希须匹配 |
-| `--inspect-only` | 开关，不填值 | 关闭，执行回放并录像 | 仅检查完整训练集并写入 `inspection.json`：`--inspect-only`。不启动仿真，也不需要原始轨迹；不会生成 MP4，此模式不使用轨迹选择参数 |
-| `--near-radius` | 有限正数，单位米，例如 `0.5`、`1`、`2` | `1.0` | 近处点云面板的过滤半径，也用于报告的近处覆盖统计：`--near-radius 0.5`；全场景面板仍显示所有点 |
-| `--fps` | 有限正数，例如 `10`、`20`、`30` | 环境控制频率 | MP4 播放帧率，只改变播放速度，仍保存所有观测：`--fps 20` |
-| `--state-tolerance` | 有限正数，例如 `1e-4`、`0.0001` | `1e-4` | 除关节速度外的状态最大绝对误差容许值；各字段沿用原单位，位置为米、关节角为弧度等。例：`--state-tolerance 1e-4` |
-| `--velocity-tolerance` | 有限正数，例如 `1e-3`、`0.001` | `1e-3` | `qvel` 最大绝对误差容许值，沿用关节速度原单位。例：`--velocity-tolerance 1e-3` |
-| `--pointcloud-tolerance` | 有限正数，例如 `1e-4`、`0.0001` | `1e-4` | 四维点云特征最大绝对误差容许值，单位为缩放后的策略特征，不直接等于米；逐点索引比较。例：`--pointcloud-tolerance 1e-4` |
+采集视角的原始点使用记录的像素索引定位，叠加图使用实测内外参重投影。SAPIEN 保存的 position 纹理具有毫米量化，几何重投影与像素中心可存在亚像素差异。原始记录中相机深度非正的点单独计数为 unprojectable_raw_points，原始 XYZ 仍在 frame.npz 中保留，三维展示范围由 camera.json 决定。
 
-不要同时填写 `--episodes` 和 `--all`。误差阈值控制回放一致性判定，一般保留默认值。
-检查模式生成 `inspection.json`；录像模式生成 `<episode名称>.mp4` 和 `quality.json`。
-目录可以已存在，但将要写入的文件必须不存在，工具不会覆盖旧文件。
+SA 使用项目的 farthest_point_indices 和 ball_query_indices。覆盖先追踪 SA1 的有效邻居及直接使用的中心，再沿 SA2 邻居回溯到同一批 512 点，并按输入索引去重。图中中心数量和关键点覆盖分别记录。PickCube 当前半径为 0.05/0.12 m，中心 128/32，邻居上限 32/32，实际参数从对应实验行读取。
 
-### 场景视频使用示例
+## 核验
 
-先按项目 README 第4节初始化 CPU/Mesa 环境，再执行以下命令。本机默认验收数据共3条，正式数据需用 --dataset 指定。
+~~~bash
+bash visual/run.sh test_visual.py -v
+~~~
 
-```bash
-# 默认从当前数据集中选择代表轨迹。
-.runtime/env-rocm/bin/python -B visual/export_videos.py
-
-# 指定轨迹与新的输出目录。
-.runtime/env-rocm/bin/python -B visual/export_videos.py --episodes 0 1 2 \
-  --output .runtime/flow_dp3/visual-five
-
-# 导出指定训练集的全部轨迹；不会导出训练集以外的原始轨迹。
-.runtime/env-rocm/bin/python -B visual/export_videos.py --all \
-  --output .runtime/flow_dp3/visual-all
-
-# 仅生成全数据集结构与数值检查报告，不启动仿真。
-.runtime/env-rocm/bin/python -B visual/export_videos.py --inspect-only \
-  --output .runtime/flow_dp3/visual-inspection
-```
-
-默认输出 `.runtime/flow_dp3/<数据集名称>-visualization/`。
-每条输出一个1800×1200 MP4，默认帧率为环境控制频率，包含 `T+1` 观测帧：
-
-- 左侧：回放场景 RGB，以及数据契约对应的点云相机 RGB（最近邻放大，标题显示原生分辨率）。
-- 右上：HDF5 保存的全场景点云、末端附近点云，展示基座坐标轴、TCP 与目标。
-- 右下：HDF5 保存的关节位置、关节速度、夹爪位置、TCP到目标距离及动作曲线，游标随帧移动。
-
-视频点云面板采用 Matplotlib，便于在云实例现有环境运行；交互点云工具采用 Open3D。
-RGB 是补录回放画面，点云与曲线直接来自训练 HDF5。不是策略预测/评估视频。
-
-工具校验 `.raw.h5` 和 `.raw.json` 的来源哈希，按 `source_episode` 找到初始场景状态，
-随后执行契约指定的控制模式及训练集保存的动作：PickCube为 `pd_ee_delta_pose`；其他任务使用其保存的末端控制器。每帧重新生成观测并与 HDF5 比较。
-默认非速度状态误差阈值 `1e-4`，关节速度 `1e-3`，点云四维特征 `1e-4`（策略特征单位）。
-点云逐索引严格比较，采样顺序改变也算不一致。
-
-`quality.json` 记录全部轨迹的基础检查、选中轨迹的回放误差、成功结果、视频帧数与解码验证。
-发生不一致时，视频标记 `MISMATCH`，报告记录帧号，程序以非零退出码结束。
-通过检查说明回放与已保存观测一致，不能单独证明数据多样性、物体点覆盖或训练效果。
-
-所有输出拒绝覆盖。再次导出请通过 `--output` 选择新目录，点云导出请使用新文件名。
-已有样例后直接执行默认命令可能因文件已存在而退出，这是预期行为。
-
-## 4. 验证
-
-本机已完成验收数据检查、Matplotlib 点云 PNG 导出和专家/策略视频解码。下方 camera-v5、scene-v3 为历史实验记录，相关数据需单独从备份导入，不代表本机默认3条验收数据的统计。
-
-```bash
-.runtime/env-rocm/bin/python -B -m unittest discover -s visual -p 'test_*.py' -v
-```
-
-测试覆盖长度尺度与坐标还原、相对视图中的基座位置、前景选点/空白点击/相机后方点，
-以及文件拒绝覆盖和不合法轨迹拒绝加载。新增无窗口导出测试实际生成并解码 PNG/MP4，
-验证无 Open3D/桌面时可导出、包含终止观测帧、近处过滤无点时仍可渲染、相机和色标保持固定。
-双图测试还验证相同点坐标、同步近处过滤、相同投影，以及只在右图显示距离颜色和矢量。
-GUI 点击和 Open3D 离屏渲染需在完成安装后分别验证。
-
-camera-v5按新相机和操作区重新真实回放转换，数据契约记录相机与crop，最终输入仍为512点。
-已完成100条成功轨迹、7820帧完整检查，并验证75帧真实视频回放与保存的观测逐帧一致。
-第0条第0帧为机械臂100点、方块12点、桌面400点、地面0点，合计512；
-[RGB与实体点云对照](../testpointcloud/runs/integration-camera-v5-semantics.png)可逐点核对。
-验证结果与正式接入说明见 [INTEGRATION.md](../testpointcloud/INTEGRATION.md)。
-更早ROI v4的121个机械臂点、4个方块点和387个桌面点属于旧相机/旧crop结果，不能当作
-camera-v5的计数。五任务的相机筛选、实体计数和采样丢失分析见
-[实验报告](../testpointcloud/MULTI_TASK_REPORT.md)。
-
-以下视频样例使用旧 scene-v3 数据。该数据于2026-10-06完成10项测试，以及100条训练轨迹的结构/有限值/距离通道检查。
-已生成 episode 0、2、54、80、99 的5条同步视频，共408帧，均通过逐帧回放比较和 MP4 解码检查，
-状态与点云特征最大误差均为0，5条回放均最终成功。
-样例位于 `.runtime/flow_dp3/pickcube-100-scene-v3-visualization/`：
-episode 0 位于根目录，其余4条位于 `samples/`，两处各有 `quality.json`，根目录另有 `inspection.json`。
-这些本地生成文件不随 Git 上传。
-
-历史点云导出验证记录如下：
-`pointcloud/cloud-full-frame30.png`、`pointcloud/cloud-near-frame0.png`、
-`pointcloud/cloud-near-episode0.mp4` 均位于上述样例目录。
-PNG 和 MP4 均为960×768，MP4 共75帧、20 FPS；全部帧已解码检查，
-结果记录于 `pointcloud/export-validation.json`。这些导出无需安装 Open3D。
-
-双图导出样例位于同一目录：`pointcloud/cloud-comparison-full-frame30.png` 展示完整512点，
-`pointcloud/cloud-comparison-near-frame0.png` 展示 TCP 附近1米的点；
-`pointcloud/cloud-comparison-full-episode0.mp4` 和 `pointcloud/cloud-comparison-near-episode0.mp4`
-分别展示完整点云与近处点云的左右对照。双图均为1920×768，视频各75帧、20 FPS，
-解码检查记录在 `pointcloud/comparison-validation.json`。
-
-Open3D 交互窗口与 Open3D 离屏渲染尚未在本机验收。完成可选安装后，在本机桌面会话验证选点；主环境保持独立，可视化新增依赖安装到 visual-venv。
+检查距离与 XYZ/TCP 同帧对齐、单位缩放、缓存往返、坐标投影、SA 路径计数、编码 hook 的最新帧选择、按步平衡抽样和专家整轨迹排除。真实样例的点云重放、CSV 计数和模型提取核验见检查报告。

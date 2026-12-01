@@ -1,0 +1,25 @@
+outputs/
+__pycache__/
+fonts/
+
+# Figure exports and intermediates also stay local with custom output paths.
+*.png
+*.jpg
+*.jpeg
+*.gif
+*.svg
+*.pdf
+*.html
+*.ply
+*.csv
+plotly.min.js
+
+# Generated run metadata and reports; keep README and format documentation.
+camera.json
+manifest.json
+run.json
+initial_states.json
+checks.json
+format15_checks.json
+report.md
+figure_captions.md

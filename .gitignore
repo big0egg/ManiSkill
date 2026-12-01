@@ -31,16 +31,49 @@ imgui.ini
 
 # local Python environments and generated runtime artifacts
 # Rebuild environments from the documented requirements.
-/.venv/
-/venv/
-/.runtime/
+.venv/
+venv/
+.runtime/
 
-# local experiment outputs
-/wandb/
-/runs/
-/outputs/
-/checkpoints/
-/logs/
+# Local experiment outputs at any depth, including baseline and visual runs.
+# Keep source code, configuration, requirements and authored documentation.
+wandb/
+runs/
+outputs/
+output/
+results/
+checkpoints/
+logs/
+tensorboard/
+lightning_logs/
+recordings/
+videos/
+benchmark_results/
+
+# Generated datasets and model weights, including custom output directories.
+*.h5
+*.hdf5
+*.npz
+*.npy
+*.zarr/
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.onnx
+*.pkl
+*.pickle
+
+# Training logs and recorded videos.
+*.log
+events.out.tfevents.*
+*.tfevents.*
+*.wandb
+*.mp4
+*.avi
+*.mov
+*.mkv
+*.webm
 
 # Python tooling caches
 .pytest_cache/
