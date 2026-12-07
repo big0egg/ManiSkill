@@ -14,7 +14,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 from scipy.spatial.distance import cdist
 from sklearn.manifold import TSNE
-from style import STYLE, panel_caption, panel_figure
+from style import STYLE, WIDTH_MM, panel_caption
 from style import save_figure as save_figure_artifact
 from threadpoolctl import threadpool_limits
 
@@ -26,6 +26,11 @@ COLORS = dict(
     failure="#8258a0",
     reference="#c2c9d0",
 )
+TSNE_STYLE = {
+    **STYLE,
+    "legend_position": "below_plot",
+    "legend_alignment": "horizontal_center",
+}
 
 
 def read_group(path):
@@ -90,7 +95,14 @@ def neighbor_distances(features, source, stage, episode, k):
 
 
 def save_figure(path, coords, run, source, stage, success, perplexity):
-    fig, axes, captions, _ = panel_figure(1, 3, 83, projection=None)
+    fig = plt.figure(figsize=(WIDTH_MM / 25.4, 80 / 25.4), layout="constrained")
+    grid = fig.add_gridspec(3, 3, height_ratios=(1, 0.12, 0.13))
+    axes = [fig.add_subplot(grid[0, index]) for index in range(3)]
+    legend_axes = [fig.add_subplot(grid[1, index]) for index in range(3)]
+    captions = [fig.add_subplot(grid[2, index]) for index in range(3)]
+    for ax in (*legend_axes, *captions):
+        ax.set_axis_off()
+    legends = []
 
     def scatter(ax, mask, label, color, marker="o"):
         if mask.any():
@@ -126,21 +138,56 @@ def save_figure(path, coords, run, source, stage, success, perplexity):
         ax.set_axisbelow(True)
         ax.set_box_aspect(1)
         ax.set_aspect("equal", adjustable="datalim")
-        ax.legend(
-            loc="upper left",
-            frameon=False,
-            ncol=1,
-            handlelength=0.8,
-            handletextpad=0.25,
-            borderpad=0,
+        handles, labels = ax.get_legend_handles_labels()
+        legends.append(
+            legend_axes[index].legend(
+                handles,
+                labels,
+                loc="center",
+                frameon=False,
+                ncol=len(labels),
+                handlelength=0.7,
+                handletextpad=0.2,
+                columnspacing=0.5,
+                borderaxespad=0,
+                borderpad=0,
+            )
         )
         ax.locator_params(axis="both", nbins=3)
         panel_caption(captions[index], f"({chr(97 + index)}) {title}")
     axes[0].set_ylabel("t-SNE 2")
+    fig.canvas.draw()
+    renderer = fig.canvas.get_renderer()
+    boxes = [legend.get_window_extent(renderer) for legend in legends]
+    layout = []
+    for index, (legend, box) in enumerate(zip(legends, boxes)):
+        plot_box = axes[index].get_tightbbox(renderer)
+        caption_box = captions[index].texts[0].get_window_extent(renderer)
+        if box.y1 >= plot_box.y0 or box.y0 <= caption_box.y1:
+            raise ValueError(
+                "t-SNE legends must sit below the plot labels and above the panel caption"
+            )
+        if any(box.overlaps(other) for j, other in enumerate(boxes) if j != index):
+            raise ValueError("Adjacent t-SNE legends overlap")
+        if not fig.bbox.contains(box.x0, box.y0) or not fig.bbox.contains(
+            box.x1, box.y1
+        ):
+            raise ValueError("t-SNE legend extends outside the figure")
+        layout.append(
+            dict(
+                labels=[text.get_text() for text in legend.get_texts()],
+                legend_bbox=box.transformed(
+                    fig.transFigure.inverted()
+                ).extents.tolist(),
+                below_plot=True,
+                above_caption=True,
+            )
+        )
     stem = f"{run['group']}_p{perplexity:g}"
     for ext in ("png", "pdf", "svg"):
         save_figure_artifact(fig, path / f"{stem}.{ext}")
     plt.close(fig)
+    return dict(group=run["group"], perplexity=perplexity, legends=layout)
 
 
 def plot_group(path, out, args):
@@ -149,7 +196,7 @@ def plot_group(path, out, args):
     chosen = balanced_sample(source, step, np.random.default_rng(args.random_seed))
     if len(chosen) <= max(args.perplexity):
         raise ValueError(f"{len(chosen)} balanced points, perplexity must be smaller")
-    embedded = []
+    embedded, figure_layouts = [], []
     for perplexity in args.perplexity:
         with threadpool_limits(limits=1):
             coords = TSNE(
@@ -159,8 +206,16 @@ def plot_group(path, out, args):
                 learning_rate="auto",
                 random_state=args.random_seed,
             ).fit_transform(features[chosen])
-        save_figure(
-            out, coords, run, source[chosen], stage[chosen], success[chosen], perplexity
+        figure_layouts.append(
+            save_figure(
+                out,
+                coords,
+                run,
+                source[chosen],
+                stage[chosen],
+                success[chosen],
+                perplexity,
+            )
         )
         for i, (x, y) in zip(chosen, coords):
             embedded.append(
@@ -222,6 +277,7 @@ def plot_group(path, out, args):
             sources={
                 s: int(np.sum(source[chosen] == s)) for s in ("expert", "rollout")
             },
+            figure_layouts=figure_layouts,
         ),
     )
 
@@ -269,7 +325,7 @@ def main():
             neighbors=args.neighbors,
             random_seed=args.random_seed,
             balancing="equal count per source at each environment step",
-            plot_style=STYLE,
+            plot_style=TSNE_STYLE,
         ),
     )
     print(out)

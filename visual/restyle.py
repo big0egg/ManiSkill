@@ -16,7 +16,7 @@ from coverage import camera_layout, metrics_rows, paired_views, sa_figure, trace
 import numpy as np
 from PIL import Image
 from style import DPI, STYLE, WIDTH_MM
-from tsne.plot import STAGES, save_figure
+from tsne.plot import STAGES, TSNE_STYLE, save_figure
 
 
 def data_hashes(root):
@@ -51,9 +51,11 @@ def restyle_tsne(folder, stage):
     manifest = json.loads((folder / "manifest.json").read_text())
     with (folder / "embedding.csv").open() as stream:
         rows = list(csv.DictReader(stream))
+    records = []
     for record in manifest["groups"]:
         group = record["group"]
         run = json.loads((folder.parent / group / "run.json").read_text())
+        figure_layouts = []
         for perplexity in manifest["perplexity"]:
             subset = [
                 row
@@ -65,17 +67,21 @@ def restyle_tsne(folder, stage):
             coords = np.array(
                 [[float(r["tsne_x"]), float(r["tsne_y"])] for r in subset]
             )
-            save_figure(
-                stage,
-                coords,
-                run,
-                np.array([r["source"] for r in subset]),
-                np.array([STAGES.index(r["stage"]) for r in subset]),
-                np.array([r["success"] for r in subset]),
-                perplexity,
+            figure_layouts.append(
+                save_figure(
+                    stage,
+                    coords,
+                    run,
+                    np.array([r["source"] for r in subset]),
+                    np.array([STAGES.index(r["stage"]) for r in subset]),
+                    np.array([r["success"] for r in subset]),
+                    perplexity,
+                )
             )
+        records.append({**record, "figure_layouts": figure_layouts})
     write_json(
-        stage / "manifest.json", {**manifest, "plot_style": {**STYLE, "dpi": DPI}}
+        stage / "manifest.json",
+        {**manifest, "groups": records, "plot_style": {**TSNE_STYLE, "dpi": DPI}},
     )
 
 
