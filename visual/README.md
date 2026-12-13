@@ -1,12 +1,13 @@
 # ManiSkill3 可视化
 
-三个模块对应参考项目 introduce.md 第 10 章，使用 ManiSkill3 的专家 HDF5、FlowDP3 checkpoint 和相机覆盖记录。脚本及输出都放在 visual/ 下。
+前三个模块对应参考项目 introduce.md 第10章，另提供Flow Matching动作轨迹生成可视化。使用ManiSkill3的专家HDF5、FlowDP3 checkpoint和相机覆盖记录，脚本及输出都放在visual/下。
 
 | 模块 | 入口 | 输入 | 输出 |
 | --- | --- | --- | --- |
 | 单帧点云与末端矢量 | pointcloud.py | 专家 HDF5 和对应 raw HDF5，或缓存 frame.npz | 原始点云、FPS、32 条矢量叠加、512 条纯矢量，PNG、PDF、交互 HTML 和 PLY |
 | t-SNE 编码特征 | tsne/collect.py、tsne/plot.py | 模型和训练专家数据，真实闭环观测 | 64 维特征、样本索引、动作、三栏分布图和原空间距离统计 |
 | 相机与 SA1/SA2 | coverage.py | 已完成的同状态多机位覆盖实验 | 七机位四联图、采集视角与三维视角配图、机位图、SA 覆盖图 |
+| Flow Matching动作生成 | action_flow/collect.py、action_flow/plot.py | 正式模型、同一次预测的真实采样过程 | 初始噪声/中间态/最终动作三图、三联图、推理缓存和实际8步TCP轨迹 |
 
 ## 环境与检查样例
 
@@ -21,6 +22,8 @@ bash visual/setup_env.sh
 三个模块已按学院格式审查表第15项调整为白底、中文标注、下置分图题和“名称/单位”坐标。静态图原生宽154 mm，PNG为300 dpi，图内文字统一10.5 pt。字体优先使用宋体与Times New Roman；当前本机与参考项目一样使用Noto Serif CJK SC及Liberation Serif作为替代，严格字体要求尚需补齐对应字体。具体条目、字体配置和论文排版事项见 [论文插图格式](THESIS_FIGURES.md)。
 
 所有距离色条统一竖直放在整幅图的右侧。默认三维展示方位角改为-135度，使Z轴的轴线和刻度位于左侧，Y轴位于底部左侧，X轴位于底部右侧；静态图和HTML初始视角保持对应。更新仅改变展示角度，原始XYZ、距离、相机标定和采集视角的投影保持一致。
+
+静态三维图的轴名跟随实际轴线投影定位，在对应刻度文字外侧留2 pt间距；X/Y轴名横排，Z轴名在左侧竖排。单图、四联图、SA三联图和相机布置图共用此规则，缩放坐标框或更换图幅后会重新定位。导出时检查轴名不与刻度重叠，也不超出图片边界。
 
 已有样例可直接从缓存重绘，保留原数值文件与t-SNE二维坐标；脚本替换图前会备份旧目录。
 
@@ -135,6 +138,21 @@ bash visual/run.sh coverage.py \
 采集视角的原始点使用记录的像素索引定位，叠加图使用实测内外参重投影。SAPIEN 保存的 position 纹理具有毫米量化，几何重投影与像素中心可存在亚像素差异。原始记录中相机深度非正的点单独计数为 unprojectable_raw_points，原始 XYZ 仍在 frame.npz 中保留，三维展示范围由 camera.json 决定。
 
 SA 使用项目的 farthest_point_indices 和 ball_query_indices。覆盖先追踪 SA1 的有效邻居及直接使用的中心，再沿 SA2 邻居回溯到同一批 512 点，并按输入索引去重。图中中心数量和关键点覆盖分别记录。PickCube 当前半径为 0.05/0.12 m，中心 128/32，邻居上限 32/32，实际参数从对应实验行读取。
+
+## 4. Flow Matching动作轨迹生成
+
+同一次真实10步推理取第0/5/10次更新后的状态，三图分别对应t=0.010/0.505/1.000。共享同一观测、场景、视角和坐标范围；默认使用EMA，完整记录16步预测，主图突出实际执行的8步。
+
+~~~bash
+bash visual/run.sh action_flow/collect.py \
+    --checkpoint .runtime/flow_dp3/pickcube-ablation-001/runs/D/seed_42/best_success.pt \
+    --device cpu --scene-seed 2003 --policy-seed 42 --decision-step 24 \
+    --output-dir visual/outputs/pickcube-action-flow-20261213
+bash visual/run.sh action_flow/plot.py \
+    --input-dir visual/outputs/pickcube-action-flow-20261213
+~~~
+
+彩线为动作平移部分的理想累计目标轨迹，最终图另叠加真实执行8步的TCP轨迹。细箭头表示相邻推理状态的投影更新，完整高维速度场保存在缓存中。初始噪声原值、动作裁剪比例、控制器尺度和数值一致性均有记录。详细含义、换任务方法和产物见[action_flow/README.md](action_flow/README.md)。
 
 ## 核验
 

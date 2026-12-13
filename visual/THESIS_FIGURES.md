@@ -20,6 +20,8 @@
 
 三维展示默认使用-135度方位角，HTML初始相机的X和Y分量均为负。实际导出时核验Z轴线投影位于坐标区域左半侧，色条竖直且位于全部数据子图右侧。XYZ数值、物理坐标定义和采集机位不作变换；机位图、SA图及配对图的三维面板使用对应的左侧Z轴展示。
 
+静态三维图的X/Y轴名横排，Z轴名在左侧竖排。轴名位置按最终轴线投影和刻度文字边界计算，在对应刻度外侧留2 pt间距，不再固定在子图边缘。间距随导出DPI换算，导出时检查轴名与刻度不重叠且均位于图片内。
+
 ## 字体的实际情况
 
 参考项目 `introduce.md` 第10章指向 `.runtime/paper-preview-smoke-format15-ticks/prepare.py` 和 `render.py`。其字体候选为Times New Roman、Liberation Serif、SimSun、Noto Serif CJK SC，产物manifest实际声明中文使用Noto Serif CJK SC、英文和数字使用Liberation Serif，目标字号约9.1 pt。覆盖图脚本也采用字体回退，设置为9 pt。

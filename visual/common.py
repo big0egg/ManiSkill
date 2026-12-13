@@ -40,6 +40,7 @@ from style import (
     DISPLAY_AZIM,
     DPI,
     STYLE,
+    axis_labels3d,
     distance_colorbar,
     panel_caption,
     panel_figure,
@@ -249,14 +250,7 @@ def axes3d(ax, camera):
                     lambda value, _: "" if np.isclose(value, front) else f"{value:g}"
                 )
             )
-    # Place labels in the paper plane, as in the reference figure renderer.
-    # mplot3d's automatic Z label can overlap its ticks in narrow multi-panels.
-    for text, x, y in (
-        ("Y/m", 0.20, -0.055),
-        ("X/m", 0.85, -0.055),
-        ("Z/m", 0.06, 0.91),
-    ):
-        ax.text2D(x, y, text, transform=ax.transAxes, ha="center", va="center")
+    axis_labels3d(ax)
 
 
 def draw3d(ax, frame, mode, camera, count=32, scale=None):

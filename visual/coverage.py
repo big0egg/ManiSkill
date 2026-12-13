@@ -35,6 +35,7 @@ from style import (
     DISPLAY_AZIM,
     DPI,
     STYLE,
+    axis_labels3d,
     distance_colorbar,
     panel_caption,
     panel_figure,
@@ -281,13 +282,9 @@ def camera_layout(frames, out, dpi):
             extrinsic_cv=ext.tolist(),
             intrinsic_cv=frame.intrinsic.tolist(),
         )
-    ax.set(
-        xlabel="X/m",
-        ylabel="Y/m",
-        zlabel="Z/m",
-    )
     ax.view_init(elev=24, azim=DISPLAY_AZIM)
     ax.set_box_aspect((1, 1, 0.75), zoom=0.83)
+    axis_labels3d(ax)
     ax.legend(frameon=False, loc="upper left")
     for ext in ("png", "pdf"):
         save_figure(fig, out / f"camera_positions.{ext}", dpi)

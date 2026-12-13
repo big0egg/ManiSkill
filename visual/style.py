@@ -5,14 +5,17 @@ from pathlib import Path
 
 import matplotlib as mpl
 import matplotlib.pyplot as plt
+import numpy as np
 from matplotlib import font_manager
 from matplotlib.text import Text
 from matplotlib.ticker import MaxNLocator
+from matplotlib.transforms import IdentityTransform
 
 FONT_SIZE = 10.5
 WIDTH_MM = 154
 DPI = 300
 DISPLAY_AZIM = -135
+AXIS_LABEL_GAP_PT = 2.0
 
 
 def configure():
@@ -71,10 +74,81 @@ def configure():
         "colorbar_orientation": "vertical",
         "z_axis_position": "left",
         "display_azim_deg": DISPLAY_AZIM,
+        "axis_label_position": "projected_axis_outside_ticks",
+        "axis_label_gap_pt": AXIS_LABEL_GAP_PT,
     }
 
 
 STYLE = configure()
+
+
+def _drawn_tick_labels(axis):
+    # get_majorticklabels() updates ticks in 2D and discards their projected
+    # positions. Read the already drawn ticks without triggering that update.
+    low, high = sorted(axis.get_view_interval())
+    return [
+        label
+        for tick in axis.majorTicks
+        if low <= tick.get_loc() <= high
+        for label in (tick.label1, tick.label2)
+        if label.get_visible() and label.get_text()
+    ]
+
+
+class _AxisLabel3D(Text):
+    """Follow the drawn axis and leave a physical gap outside its tick labels."""
+
+    def __init__(self, axis, text, **kwargs):
+        super().__init__(text=text, **kwargs)
+        self.axis = axis
+
+    def draw(self, renderer):
+        if not self.get_visible():
+            return
+        # Axes3D draws its axes before its text artists. These endpoints and
+        # tick extents therefore include the final view, zoom, layout and DPI.
+        points = self.axis.line.get_transform().transform(
+            self.axis.line.get_path().vertices
+        )
+        start, end = points[0], points[-1]
+        midpoint = (start + end) / 2
+        normal = np.array([start[1] - end[1], end[0] - start[0]])
+        normal /= np.linalg.norm(normal)
+        if np.dot(normal, midpoint - self.axes.bbox.get_points().mean(axis=0)) < 0:
+            normal = -normal
+        offset = 0.0
+        for tick in _drawn_tick_labels(self.axis):
+            box = tick.get_window_extent(renderer)
+            corners = np.array(
+                [
+                    [box.x0, box.y0], [box.x0, box.y1],
+                    [box.x1, box.y0], [box.x1, box.y1],
+                ]
+            )
+            offset = max(offset, np.max((corners - midpoint) @ normal))
+        box = self.get_window_extent(renderer)
+        half_extent = np.dot(np.abs(normal), [box.width, box.height]) / 2
+        gap = renderer.points_to_pixels(AXIS_LABEL_GAP_PT)
+        self.set_position(midpoint + normal * (offset + half_extent + gap))
+        super().draw(renderer)
+
+
+def axis_labels3d(ax):
+    for name, axis in zip("XYZ", (ax.xaxis, ax.yaxis, ax.zaxis)):
+        axis.set_label_text("")
+        label = _AxisLabel3D(
+            axis,
+            f"{name}/m",
+            transform=IdentityTransform(),
+            ha="center",
+            va="center",
+            rotation=90 if name == "Z" else 0,
+            fontsize=FONT_SIZE,
+            clip_on=False,
+            zorder=10,
+        )
+        label.set_in_layout(False)
+        ax.add_artist(label)
 
 
 def white_axes3d(ax):
@@ -127,6 +201,7 @@ def panel_caption(ax, text):
 def save_figure(fig, path, dpi=DPI):
     # These checks inspect the actual exported artists, including colorbar ticks.
     fig.canvas.draw()
+    renderer = fig.canvas.get_renderer()
     texts = [t for t in fig.findobj(Text) if t.get_visible() and t.get_text()]
     if any(abs(t.get_fontsize() - FONT_SIZE) > 1e-6 for t in texts):
         raise ValueError("All figure text must use the same 10.5 pt size")
@@ -140,6 +215,20 @@ def save_figure(fig, path, dpi=DPI):
             line = ax.transData.transform(list(zip(*ax.zaxis.line.get_data())))
             if line[:, 0].mean() >= ax.bbox.x0 + ax.bbox.width / 2:
                 raise ValueError("The Z axis must be drawn on the left")
+            ticks = [
+                t
+                for axis in (ax.xaxis, ax.yaxis, ax.zaxis)
+                for t in _drawn_tick_labels(axis)
+            ]
+            for label in (t for t in ax.texts if isinstance(t, _AxisLabel3D)):
+                box = label.get_window_extent(renderer)
+                if any(box.overlaps(t.get_window_extent(renderer)) for t in ticks):
+                    raise ValueError("3D axis labels must not overlap tick labels")
+                if not (
+                    fig.bbox.contains(box.x0, box.y0)
+                    and fig.bbox.contains(box.x1, box.y1)
+                ):
+                    raise ValueError("3D axis labels must stay inside the figure")
         if hasattr(ax, "_colorbar"):
             if ax._colorbar.orientation != "vertical":
                 raise ValueError("Colorbars must be vertical")
