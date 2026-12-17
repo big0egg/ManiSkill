@@ -26,7 +26,7 @@
 
 参考项目 `introduce.md` 第10章指向 `.runtime/paper-preview-smoke-format15-ticks/prepare.py` 和 `render.py`。其字体候选为Times New Roman、Liberation Serif、SimSun、Noto Serif CJK SC，产物manifest实际声明中文使用Noto Serif CJK SC、英文和数字使用Liberation Serif，目标字号约9.1 pt。覆盖图脚本也采用字体回退，设置为9 pt。
 
-本项目沿用该机制，优先选择宋体SimSun和Times New Roman，缺失时选择Noto Serif CJK SC和Liberation Serif。本机当前使用后两者。字体名称仍与15d、15f的严格要求有差异，因此不能把当前预览声称为指定字体的最终合规版。本次统一字号为10.5 pt。
+本项目优先选择宋体SimSun和Times New Roman，缺失时回退到Noto Serif CJK SC和Liberation Serif。2026-12-17已将指定字体下载到visual/fonts，v2统一用SimSun 5.16和Times New Roman 2.82、10.5 pt重新导出，并检查PDF实际嵌入字体。来源与文件指纹见[字体记录](fonts/manifest.json)。v1历史预览保留原有替代字体，不将其标记为指定字体版本。
 
 已有合法字体文件时，可放入 `visual/fonts/`，或通过环境变量指定，再执行重绘。脚本会自动注册字体，不必修改系统字体目录。manifest中的`exact_required_fonts`反映是否使用了两种指定字体。
 

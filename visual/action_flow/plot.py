@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from common import axes3d, fresh_directory, write_json
+from shared.common import axes3d, fresh_directory, write_json
 
 # isort: split
 import matplotlib.pyplot as plt
@@ -17,7 +17,7 @@ from matplotlib.lines import Line2D
 from mpl_toolkits.mplot3d.art3d import Line3DCollection
 from PIL import Image
 from runtime_utils import sha256
-from style import DPI, STYLE, WIDTH_MM, panel_caption, save_figure
+from shared.style import DPI, STYLE, WIDTH_MM, panel_caption, save_figure
 
 
 NAMES = ("噪声初始化", "生成中间态", "最终动作")

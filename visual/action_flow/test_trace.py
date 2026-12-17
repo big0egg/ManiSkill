@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from common import BASELINE
+from shared.common import BASELINE
 
 sys.path.insert(0, str(BASELINE))
 

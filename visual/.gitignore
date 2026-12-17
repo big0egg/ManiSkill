@@ -1,6 +1,6 @@
 outputs/
 __pycache__/
-fonts/
+fonts/*
 
 # Figure exports and intermediates also stay local with custom output paths.
 *.png
@@ -23,3 +23,7 @@ checks.json
 format15_checks.json
 report.md
 figure_captions.md
+
+# Authored installation notes and fixed input-font provenance.
+!fonts/README.md
+!fonts/manifest.json

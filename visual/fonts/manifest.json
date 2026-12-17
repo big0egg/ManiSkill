@@ -1,0 +1,44 @@
+{
+  "source_urls": {
+    "simsun.ttc": "https://raw.githubusercontent.com/sci-m-wang/NEU-Thesis/main/simsun.ttc",
+    "times_package": "https://downloads.sourceforge.net/project/corefonts/the%20fonts/final/times32.exe"
+  },
+  "times_package_sha256": "db56595ec6ef5d3de5c24994f001f03b2a13e37cee27bc25c58f6f43e8f807ab",
+  "fonts": [
+    {
+      "file": "simsun.ttc",
+      "family": "SimSun",
+      "version": "Version 5.16",
+      "sha256": "2e3cc9dbd787c827f73496f01633bba430e15c5db4d4f6ed9938386ea01f0171",
+      "fsType": 8
+    },
+    {
+      "file": "times.ttf",
+      "family": "Times New Roman",
+      "version": "Version 2.82",
+      "sha256": "4e98adeff8ccc8ef4e3ece8d4547e288ff85fdc9c7ca711a4599c234874bbe86",
+      "fsType": 0
+    },
+    {
+      "file": "timesbd.ttf",
+      "family": "Times New Roman",
+      "version": "Version 2.82",
+      "sha256": "4357b63cef20c01661a53c5dae70ffd20cb4765503aaed6d38b17a57c5a90bff",
+      "fsType": 0
+    },
+    {
+      "file": "timesbi.ttf",
+      "family": "Times New Roman",
+      "version": "Version 2.82",
+      "sha256": "192e1b0d18e90334e999a99f8c32808d6a2e74b3698b8cd90c943c2249a46549",
+      "fsType": 0
+    },
+    {
+      "file": "timesi.ttf",
+      "family": "Times New Roman",
+      "version": "Version 2.82",
+      "sha256": "c25ae529b4cecdbca148b6ccb862ee0abad770af8b1fd29c8dba619d1b8da78a",
+      "fsType": 0
+    }
+  ]
+}

@@ -7,15 +7,15 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from common import fresh_directory, write_csv, write_json
+from shared.common import fresh_directory, write_csv, write_json
 
 # isort: split
 import matplotlib.pyplot as plt
 import numpy as np
 from scipy.spatial.distance import cdist
 from sklearn.manifold import TSNE
-from style import STYLE, WIDTH_MM, panel_caption
-from style import save_figure as save_figure_artifact
+from shared.style import STYLE, WIDTH_MM, panel_caption
+from shared.style import save_figure as save_figure_artifact
 from threadpoolctl import threadpool_limits
 
 STAGES = ("Early", "Middle", "Late")
